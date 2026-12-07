@@ -1,0 +1,694 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+\hypersetup{
+  pdftitle={MG5 Workflow - User Manual},
+  pdfauthor={Oguzhan Kaya},
+  pdfsubject={Automation of MadGraph5_aMC@NLO scans and simulations},
+  pdfkeywords={MadGraph, Pythia8, Delphes, parameter scan}
+}
+
+\definecolor{termbg}{gray}{0.95}
+\lstdefinestyle{term}{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{termbg},
+  frame=single, rulecolor=\color{gray!50},
+  columns=fullflexible, keepspaces=true,
+  breaklines=true, xleftmargin=4pt, xrightmargin=4pt,
+  aboveskip=8pt, belowskip=8pt,
+  showstringspaces=false, upquote=true
+}
+\lstset{style=term}
+
+\newcommand{\tool}{\textsc{mg5-workflow}}
+\newcommand{\mg}{MadGraph5\_aMC@NLO}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\key}[1]{\texttt{#1}}
+
+\setlength{\emergencystretch}{2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist{itemsep=2pt, topsep=4pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small \tool{} user manual}
+\rhead{\small v2.0.0}
+\cfoot{\thepage}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{4cm}
+  {\Huge\bfseries MG5 Workflow\par}
+  \vspace{0.6cm}
+  {\Large User Manual\par}
+  \vspace{0.4cm}
+  {\large Parameter scans and detector-level simulations\\ with \mg{} from the terminal\par}
+  \vspace{2.5cm}
+  {\large Version 2.0.0\par}
+  \vspace{0.3cm}
+  {\large December 2026\par}
+  \vfill
+  {\large Oguzhan Kaya\par}
+  {Bolu Abant Izzet Baysal University, Bolu, T\"urkiye\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%==========================================================================
+\section{Introduction}
+
+\tool{} is a single Python script that drives \mg{} at leading order. It was written
+to remove the repetitive part of phenomenology work: importing a model, typing the
+process, editing the run and parameter cards, launching the same process many times
+with different inputs, and finally collecting the cross sections into a table that
+can be plotted.
+
+The script works in two modes:
+
+\begin{description}
+  \item[Scan] The process is generated once and launched for every point of a
+  parameter scan. Parton shower and detector simulation are switched off. At the end
+  the cross sections of all points are collected in one table and can be fitted and
+  plotted in 1D or 2D.
+  \item[Simulation] The same configuration is launched several times with different
+  random seeds, each time followed by Pythia8 and Delphes. The Delphes ROOT files of
+  all jobs are merged at the end.
+\end{description}
+
+Every step can be done from menus, but nothing is hidden: before a run starts the
+script prints the exact MadGraph commands it is going to execute, and the complete
+command file, the MadGraph log and the configuration are stored inside the output
+folder. A configuration can be saved as a JSON \emph{preset} and executed later
+without any interaction, for example on a remote machine.
+
+What the script does \emph{not} do: NLO processes (\verb|[QCD]|, \verb|[QED]|) use
+different launch switches in aMC@NLO and are not supported. Gridpacks are not
+produced; in Simulation mode each job runs its own integration.
+
+The script has been tested with \mg{} 3.5.6, Pythia8 and Delphes installed from
+inside MadGraph, ROOT 6.30 and Python 3.12.
+
+%==========================================================================
+\section{Installation}
+
+\subsection{Requirements}
+
+\begin{itemize}
+  \item \mg{} 3.x. Any installation that has \file{bin/mg5\_aMC} and a
+  \file{models/} folder is accepted.
+  \item Python 3.8 or newer with \texttt{numpy}, \texttt{scipy} and
+  \texttt{matplotlib}. These are only needed for fitting and plotting; scans and
+  simulations run without them.
+  \item For Simulation mode: Pythia8 and Delphes, installed through the MadGraph
+  shell (\verb|install pythia8| and \verb|install Delphes|).
+  \item Optionally ROOT, whose \texttt{hadd} program is used to merge the Delphes
+  output. If \texttt{hadd} is not in your \texttt{PATH} (for example because
+  \file{thisroot.sh} was not sourced) the merge step is skipped with a message.
+\end{itemize}
+
+\subsection{Getting the script}
+
+\begin{lstlisting}
+git clone https://github.com/kayaoguzhan2/mg5-workflow.git
+cd mg5-workflow
+pip install -r requirements.txt
+python3 mg5_workflow.py
+\end{lstlisting}
+
+The script does not need to be placed inside the MadGraph folder and does not modify
+the MadGraph installation. MadGraph is started inside the run folder, so files that
+MadGraph writes to its working directory end up there and not in the installation.
+
+\subsection{Saved settings}
+
+The last used MadGraph path, output folder and Delphes card are stored in the
+file \file{\textasciitilde/.mg5\_workflow.ini}. If this file does not exist yet,
+the paths are read (but never written) from the settings file of older versions of
+the script, \file{\textasciitilde/.madgraph\_chooser.ini}. \verb|--reset| deletes the settings
+file and \verb|--ini FILE| uses another one.
+
+%==========================================================================
+\section{A first scan in five minutes}
+\label{sec:quickstart}
+
+As an example we scan the line shape of the Z boson in
+$e^+e^-\to\mu^+\mu^-$ between $\sqrt{s}=86$ and $96$~GeV. The answers to type are
+given on the right; pressing Enter accepts the default shown in brackets.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+Prompt & Answer \\
+\midrule
+Main menu & \key{1} (Start New Simulation) \\
+MadGraph installation & \key{y} if the path shown is right, otherwise locate it \\
+Select Model & the number of \key{sm} \\
+Select Restriction & Enter (\key{default}) \\
+Process & \texttt{e+ e- > mu+ mu-} and \key{y} to confirm \\
+Run mode & \key{1} (Scan) \\
+Configuration & \key{1} Run Card, \key{2} Beams \& Energy \\
+\quad \texttt{lpp1}, \texttt{lpp2} & \key{0} (no PDF, fixed-energy lepton beams) \\
+\quad \texttt{ebeam1} & \texttt{43:48:0.5} (\texttt{ebeam2} follows automatically) \\
+\quad 9.\ Systematics, \texttt{use\_syst} & \key{False} (faster) \\
+Configuration & \key{0} Done \\
+Number of events & \key{1000} \\
+CPU cores, MadSpin & Enter, \key{n} \\
+Output directory, run name & e.g.\ \file{\textasciitilde/MG\_RUNS} and \key{zpeak} \\
+Review & \key{1} Run now \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The scan has eleven points and takes well under a minute on a laptop. When MadGraph
+finishes, the analysis menu opens. Choosing \emph{Auto-Fit} gives
+Fig.~\ref{fig:zpeak1d}: since the scanned quantity is $\sqrt{s}$, resonance shapes
+are tried as well, and the interference model (Breit--Wigner plus $\gamma^*$
+interference and continuum) describes the points best.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/zpeak_1d.pdf}
+  \caption{Cross section of $e^+e^-\to\mu^+\mu^-$ around the Z pole, 11 scan
+  points with 1000 events each, and the automatically selected fit.}
+  \label{fig:zpeak1d}
+\end{figure}
+
+%==========================================================================
+\section{The interactive workflow}
+
+\subsection{Conventions at every prompt}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+Input & Effect \\
+\midrule
+Enter & accept the default shown as \texttt{[Def: ...]} \\
+\key{b} & go back one step (from any menu) \\
+\key{help}, \key{?} & show the reference text for this field (beam types, PDF
+labels, scale choices, scan syntax, \dots) \\
+\key{reset} & restore the default value of a run or model parameter \\
+\key{kill}, \key{exit}, \key{quit} & leave the program immediately \\
+Ctrl+C & while MadGraph runs: stop MadGraph and keep the partial output \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Invalid input is never accepted silently: a typo such as \verb|10:50:1O| is rejected
+with the reason, and the question is asked again.
+
+\subsection{Steps}
+
+A new run goes through the following steps. Going back keeps everything entered so
+far, so it is cheap to correct a mistake.
+
+\begin{enumerate}
+  \item \textbf{MadGraph installation and model.} The saved installation is offered
+  first; otherwise the home directory can be searched automatically or a path can
+  be typed. All UFO models in \file{models/} are listed. If the model ships
+  restriction cards (\file{restrict\_*.dat}) you can choose one, e.g.\
+  \texttt{no\_b\_mass} gives \verb|import model sm-no_b_mass|; \texttt{full} imports
+  the model without any restriction. Changing the model clears the model parameters
+  edited for the previous model.
+
+  \item \textbf{Process.} Type the process as in MadGraph. The word
+  \verb|generate| is added if it is missing. Three letters open sub-modes:
+  \key{d} for multiparticle definitions (\verb|define| is added automatically),
+  \key{a} for additional processes (\verb|add process| lines) and \key{c} to clear
+  both. Processes containing an NLO tag produce a warning.
+
+  \item \textbf{Run mode.} Scan or Simulation (see Sections~\ref{sec:scans} and
+  \ref{sec:simulation}).
+
+  \item \textbf{Configuration.} The run card, the model parameters and, in
+  Simulation mode, the Delphes card. Details below.
+
+  \item \textbf{Settings.} Number of events (per scan point, or per job in
+  Simulation mode), number of jobs and first seed (Simulation only), number of CPU
+  cores, and MadSpin.
+
+  \item \textbf{Output folder and run name.} The run folder is
+  \file{<output directory>/<run name>}. Characters other than letters, digits and
+  \verb|. _ + -| are replaced by \verb|_|. If the folder already exists you can let
+  the script pick a free name (\file{name\_2}, \file{name\_3}, \dots), type another
+  name, or overwrite it. Overwriting deletes the old results and therefore has to be
+  confirmed by typing the run name again.
+
+  \item \textbf{Review.} A summary of the whole configuration, the number of runs,
+  their names and the MadGraph commands of the first run. From here you can run,
+  only write the input files, save a preset, or go back to the configuration.
+\end{enumerate}
+
+\subsection{Run card}
+
+The run card parameters are grouped in nine blocks:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+Block & Parameters \\
+\midrule
+1. Run Control & \texttt{time\_of\_flight, event\_norm, gridpack} \\
+2. Beams \& Energy & \texttt{lpp1, lpp2, ebeam1, ebeam2} \\
+3. PDF \& Scales & \texttt{pdlabel, lhaid, fixed\_ren\_scale, scale, dynamical\_scale\_choice, \dots} \\
+4. Cuts: $p_T$ & \texttt{ptj, ptb, pta, ptl, misset, ptheavy} and their maxima \\
+5. Cuts: $\eta$ & \texttt{etaj, etab, etaa, etal} and their minima \\
+6. Cuts: $\Delta R$ & \texttt{drjj, drbb, drll, draa, drbj, draj, drjl, drab, drbl, dral} \\
+7. Cuts: invariant mass & \texttt{mmjj, mmbb, mmaa, mmll} and their maxima \\
+8. Jet ordering \& $H_T$ & \texttt{ptj1min} \dots\ \texttt{ptj4min}, \texttt{htjmin}, \texttt{ht2min} \dots \\
+9. Systematics \& Decays & \texttt{use\_syst, bwcutoff, cut\_decays, auto\_ptj\_mjj} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The default values shown are read from the MadGraph installation itself, so they are
+the values MadGraph will really use. Only parameters you edited (marked with
+\texttt{*}) are written to the run card; everything else is left to MadGraph. Note
+that MadGraph adapts some defaults to the process when it creates the output folder
+(for example \texttt{lpp} for lepton beams). The beam energies are always written;
+the default is 6500~GeV per beam, so remember to set them for lepton colliders.
+
+\texttt{ebeam1} and \texttt{ebeam2} are coupled: when one of them is given a scan,
+the other receives the same scan, and a single value given to one of them replaces a
+scan in the other.
+
+Two defaults are worth knowing because they are often assumed wrongly:
+\texttt{use\_syst} is \texttt{True} in MadGraph (systematics weights are computed,
+which slows down scans), and \texttt{cut\_decays} is \texttt{False}.
+
+\subsection{Model parameters}
+
+Only \emph{external} parameters of the UFO model are listed, grouped by their LHA
+block (\texttt{MASS}, \texttt{DECAY}, \texttt{SMINPUTS}, \dots). Internal parameters
+are computed by MadGraph and cannot be set. Widths accept \texttt{Auto}, in which
+case MadGraph computes them at run time. Parameters removed by a restriction card
+cannot be set either; if you need them, choose the \texttt{full} restriction.
+
+\subsection{Delphes card}
+
+In Simulation mode the detector card is chosen from the \file{.tcl} files found in
+\file{Template/LO/Cards}, \file{Template/Common/Cards} and \file{Delphes/cards} of
+the MadGraph installation (only complete detector cards are listed, not the small
+include files). Cards you modified and copied into \file{Template/LO/Cards} take
+precedence over cards with the same name in \file{Delphes/cards}. With \key{p} any
+other card can be given by its path. The last card used is remembered.
+
+\subsection{The review screen}
+
+This is the review screen of a two-dimensional scan (beam energy against the Z mass):
+
+\begin{lstlisting}
+[===== REVIEW BEFORE RUNNING =====]
+  Model      : sm
+  Process    : generate e+ e- > mu+ mu-
+  Mode       : Scan
+  Events     : 2000 per point
+  Cores      : 4 | MadSpin: OFF
+  Run params : lpp1=0, lpp2=0, ebeam1=45:46:0.5, ebeam2=45:46:0.5, use_syst=False
+  Model pars : MZ=90;92;1
+  Output     : /home/user/MG_RUNS/zpeak_scan
+  Total runs : 9
+  Run names  : MZ_90_45x45, MZ_90_45.5x45.5, MZ_90_46x46, MZ_91_45x45, ...
+
+  --- MadGraph commands of the first run ---
+  launch -n MZ_90_45x45
+  shower=OFF
+  detector=OFF
+  analysis=OFF
+  set nevents 2000
+  set ebeam1 45.0
+  set ebeam2 45.0
+  set MZ 90.0
+  set lpp1 0
+  set lpp2 0
+  set use_syst False
+  done
+  ---
+
+  1) Run now
+  2) Generate input only
+  3) Save preset (JSON)
+  0) Back (edit parameters)
+\end{lstlisting}
+
+\emph{Generate input only} writes the command file, the scan table and the preset
+into \file{<run name>\_input/} and prints the command to start MadGraph with it
+yourself. This is useful if you want to edit the commands by hand before running.
+
+%==========================================================================
+\section{Parameter scans}
+\label{sec:scans}
+
+Any numerical model parameter, and every run card parameter marked
+\texttt{float/scan}, can be scanned in Scan mode. A scan is entered in place of a
+single value.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{llX}
+\toprule
+Type & Example & Meaning \\
+\midrule
+single & \texttt{125.0} & fixed value \\
+sync & \texttt{100:200:10} & start, stop, step; all sync parameters move together (inner loop) \\
+list & \texttt{10, 20, 50} & explicit values; behaves like a sync scan \\
+mixed & \texttt{10:50:10, 75} & ranges and single values can be combined with commas \\
+grid & \texttt{100;200;10} & start, stop, step; grid parameters form an outer loop
+(Cartesian product) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+When a scan is typed the script immediately prints how it was understood, for
+example \verb|GRID (outer loop): 5 points -> 90, 90.5, 91, 91.5, 92|.
+
+\subsection{How the runs are formed}
+
+All sync parameters must have the same number of points; they are combined point by
+point. All grid parameters are combined with each other and with the sync block.
+If $n_1, n_2, \dots$ are the lengths of the grid scans and $m$ the common length of
+the sync scans, the number of runs is
+\[
+  N_\text{runs} = n_1 \cdot n_2 \cdots \times m .
+\]
+
+Examples:
+\begin{itemize}
+  \item \texttt{MT = 170:175:1} and \texttt{WT = 1.3:1.8:0.1} (both sync, 6 points
+  each) give 6 runs: (170, 1.3), (171, 1.4), \dots
+  \item \texttt{MZ = 90;92;1} (grid, 3 points) and \texttt{ebeam1 = 45:46:0.5}
+  (sync, 3 points) give 9 runs, the scan of Fig.~\ref{fig:zpeak2d}.
+  \item \texttt{MT = 170:175:1} and \texttt{ptl = 10:30:10} cannot be combined as
+  two sync scans (6 and 3 points). The script reports the mismatch; write one of
+  them with \verb|;| to obtain the 18 combinations.
+\end{itemize}
+
+\subsection{Details}
+
+\begin{itemize}
+  \item The step is always taken as positive and the range is filled from the lower
+  end. If the stop value is not reached exactly, it is added as an extra point and a
+  warning is shown (\verb|-5:5:3| gives $-5, -2, 1, 4, 5$).
+  \item Floating point noise is removed (\verb|0.1:0.3:0.1| gives exactly
+  0.1, 0.2, 0.3), and 0 is included only if it lies on the step grid.
+  \item A single scan is limited to 100\,000 points; the review screen warns when
+  a configuration produces more than 200 runs.
+  \item A beam energy scan always moves both beams together. Internally it counts as
+  one parameter, so \verb|ebeam1 = 44;47;1| gives 4 runs, not 16. In the analysis
+  the two beam columns are replaced by $\sqrt{s}=E_1+E_2$.
+  \item Simulation mode does not accept scans; the configuration menu lists the
+  scanned parameters that have to be removed first.
+\end{itemize}
+
+\subsection{Run names}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Scan & Run names \\
+\midrule
+one parameter & the value: \texttt{172.5} \\
+several parameters & name and value: \texttt{MT\_172.5\_WT\_1.5} \\
+beam energy & \texttt{45.5x45.5} (combined with others: \texttt{MZ\_91\_45.5x45.5}) \\
+no scanned parameter & \texttt{run\_001} \\
+Simulation jobs & \texttt{run\_1}, \texttt{run\_2}, \dots \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%==========================================================================
+\section{Simulation mode}
+\label{sec:simulation}
+
+In Simulation mode every job is a separate \verb|launch| with Pythia8 and Delphes
+switched on. Job $j$ uses the seed $s_0+j-1$, where $s_0$ is the seed given in the
+settings, so the jobs are statistically independent and reproducible. The number of
+events is per job.
+
+MadSpin can be switched on in the settings. Without a card MadGraph uses its default
+\file{madspin\_card.dat}; to choose the decays, write your own card, for example
+
+\begin{lstlisting}
+set seed 5
+decay w+ > mu+ vm
+decay w- > mu- vm~
+launch
+\end{lstlisting}
+
+and give its path. The decayed events are written to
+\file{Events/run\_1\_decayed\_1/}.
+
+After the last job, all \file{Events/*/*\_delphes\_events.root} files are merged
+with \texttt{hadd} into \file{Delphes\_Combined.root} in the run folder.
+
+Before starting, the script checks that Delphes is compiled in the MadGraph folder
+and that the Pythia8 interface is installed, and warns if not.
+
+%==========================================================================
+\section{The run folder}
+
+The run folder is the MadGraph process folder, with a few files added:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+File & Content \\
+\midrule
+\file{mg\_input.sh} & the complete MadGraph command file that was executed \\
+\file{mg\_run.log} & everything MadGraph printed \\
+\file{workflow\_preset.json} & the configuration of this run; can be loaded again \\
+\file{run\_config.csv} & Scan mode: run name and parameter values of every point \\
+\file{results\_summary.txt} & MadGraph's own result table (\texttt{print\_results}) \\
+\file{custom\_results\_summary.txt} & one line per run: parameters, cross section, error \\
+\file{scan\_plot.pdf/.png}, \file{\dots\_fit.txt} & plots saved from the analysis menu \\
+\file{Delphes\_Combined.root} & Simulation mode: merged Delphes output \\
+\file{Events/<run>/} & events, banners and Delphes files of every run \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\file{custom\_results\_summary.txt} is a whitespace separated table that can be read
+directly by \texttt{numpy.loadtxt}, ROOT or gnuplot:
+
+\begin{lstlisting}
+#run_name       ebeam1          ebeam2          cross-section     error
+43x43           4.300000e+01    4.300000e+01    110.172           0.2903255409019331
+43.5x43.5       4.350000e+01    4.350000e+01    160.067           0.3317950272924535
+44x44           4.400000e+01    4.400000e+01    257.115           0.46833878103462667
+\end{lstlisting}
+
+A run for which no cross section could be found is written with \texttt{nan} and is
+left out of fits and plots.
+
+\subsubsection*{Success and failure}
+
+MadGraph returns the exit code 0 even when a command fails (for example an unknown
+particle in the process). The script therefore also reads the output and treats
+lines such as \verb|InvalidCmd|, \verb|interrupted with error| or
+\verb|Survey return zero cross section| as errors. The result is reported as
+\texttt{[FAILED]} or \emph{finished with problems}, and the first error lines are
+printed. If MadGraph did not even create the output folder, the command file and the
+log are kept in a hidden folder \file{.mg5wf\_staging\_<run name>} in the output
+directory.
+
+%==========================================================================
+\section{Analysis and plotting}
+
+The analysis menu opens automatically after a scan. Older runs can be analysed from
+the main menu (option 2) or directly with
+\begin{lstlisting}
+python3 mg5_workflow.py --plot ~/MG_RUNS/zpeak
+\end{lstlisting}
+In the run list each folder is marked \texttt{[READY]} if it contains results,
+\texttt{[2D]} (or \texttt{[3D]} \dots) for multi-parameter scans and \texttt{[SIM]}
+for Simulation runs, which are not plotted.
+
+\subsection{One scanned parameter}
+
+The points are drawn with their Monte Carlo errors. The menu offers:
+
+\begin{enumerate}
+  \item add another scan from the same output directory for comparison,
+  \item zoom into an $x$ and $y$ range and fit only the points inside it,
+  \item clear the zoom,
+  \item remove the added scans,
+  \item switch the $y$ axis between linear and logarithmic,
+  \item change the fit model,
+  \item save the plot as PDF and PNG, together with a text file with the fit result.
+\end{enumerate}
+
+\paragraph{Fits.} Linear, quadratic and cubic polynomials can be chosen directly.
+\emph{Auto-Fit} tries all of them and keeps the one with the lowest Akaike
+information criterion, $\text{AIC}=\chi^2+2k$ with $k$ fitted parameters, so that a
+model with more parameters is only preferred if it describes the points
+significantly better. The Monte Carlo errors are used as weights and
+$\chi^2/\text{ndf}$ is shown in the legend. When the $x$ axis is $\sqrt{s}$, three
+resonance shapes are tried in addition:
+\begin{align*}
+  \text{Breit--Wigner:}\quad & \sigma(s) = \frac{A}{(s-M^2)^2+M^2\Gamma^2},\\
+  \text{interference:}\quad & \sigma(s) = \frac{A + B\,(s-M^2)}{(s-M^2)^2+M^2\Gamma^2}
+     + \frac{a}{s} + b,\\
+  \text{continuum:}\quad & \sigma(s) = \frac{a}{s} + b .
+\end{align*}
+For other variables (a mass, a coupling, a cut) these shapes have no meaning and are
+not tried.
+
+\subsection{Two or more scanned parameters}
+
+For two parameters the cross section is shown as a filled contour plot or as a
+heatmap (Fig.~\ref{fig:zpeak2d}). The scan points are interpolated on a
+$200\times200$ grid with cubic interpolation on normalised axes; regions outside the
+convex hull of the points are filled with the nearest value and the result is
+clipped to the range of the data, so that the interpolation cannot produce
+negative cross sections. The colour scale can be switched to logarithmic, which is
+usually the better choice when the cross section varies over orders of magnitude.
+
+With three or more scanned parameters you choose which two are drawn and fix each
+of the others to one of its scanned values.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.75\textwidth]{figures/zpeak_2d.pdf}
+  \caption{Heatmap of a $5\times5$ scan of $\sqrt{s}$ against $M_Z$ for
+  $e^+e^-\to\mu^+\mu^-$. The maximum follows the line $\sqrt{s}\approx M_Z$.}
+  \label{fig:zpeak2d}
+\end{figure}
+
+\subsection{Working without a display}
+
+On a machine without a graphical display (SSH session, cluster node) plots cannot be
+shown in a window. The script detects this and asks you to use the \emph{Save}
+options instead, which write PDF and PNG files into the run folder.
+
+%==========================================================================
+\section{Presets and batch mode}
+
+A preset is a JSON file with the complete configuration of a run. It is written
+automatically into every run folder (\file{workflow\_preset.json}) and can be saved
+at any time from the review screen. A preset can be edited with any text editor.
+
+\begin{lstlisting}
+{
+  "mg_root": "/home/user/MG5_aMC_v3_5_6",
+  "model_name": "sm",
+  "restriction": null,
+  "defs": [],
+  "process": "e+ e- > mu+ mu-",
+  "added": [],
+  "run_mode": "Scan",
+  "model_params": {"MZ": "90;92;0.5"},
+  "run_params": {"lpp1": "0", "lpp2": "0",
+                 "ebeam1": "45:46:0.25", "ebeam2": "45:46:0.25",
+                 "use_syst": "False"},
+  "delphes_card": null,
+  "settings": {"nevents": 500, "nb_core": 8, "madspin": false},
+  "output_base": "/home/user/MG_RUNS",
+  "run_name": "zpeak_2d"
+}
+\end{lstlisting}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+Key & Meaning \\
+\midrule
+\texttt{mg\_root} & MadGraph installation \\
+\texttt{model\_name}, \texttt{restriction} & model folder and restriction (\texttt{null} for the default) \\
+\texttt{defs}, \texttt{process}, \texttt{added} & \texttt{define} lines, main process, additional processes \\
+\texttt{run\_mode} & \texttt{"Scan"} or \texttt{"Simulation"} \\
+\texttt{model\_params}, \texttt{run\_params} & edited parameters, values as strings (scans allowed in Scan mode) \\
+\texttt{delphes\_card} & path of the Delphes card (Simulation) \\
+\texttt{settings} & \texttt{nevents}, \texttt{n\_jobs}, \texttt{iseed}, \texttt{nb\_core},
+\texttt{madspin}, \texttt{madspin\_card} \\
+\texttt{output\_base}, \texttt{run\_name} & where to write the run \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+A preset can be loaded from the main menu (option 3) or with \verb|--preset|; the
+configuration menu then opens so that values can still be changed. With
+\verb|--batch| the preset is executed without any question:
+
+\begin{lstlisting}
+python3 mg5_workflow.py --preset zpeak_2d.json --batch
+nohup python3 mg5_workflow.py --preset big_scan.json --batch > big_scan.out 2>&1 &
+\end{lstlisting}
+
+In batch mode an existing run folder is never deleted: the run is written to the
+next free name (\file{zpeak\_2d\_2}, \dots). After a scan a default plot is saved
+(1D with automatic fit, or a heatmap of the first two parameters). The exit code is
+0 on success, 1 if MadGraph reported errors and 2 if the preset itself is not valid,
+so batch runs can be chained in shell scripts.
+
+%==========================================================================
+\section{Command-line options}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+Option & Effect \\
+\midrule
+(none) & interactive menus \\
+\texttt{-{}-preset FILE} & load a preset and open the configuration menu \\
+\texttt{-{}-preset FILE -{}-batch} & run the preset without interaction \\
+\texttt{-{}-plot DIR} & open the analysis menu for an existing run folder \\
+\texttt{-{}-ini FILE} & use another settings file \\
+\texttt{-{}-reset} & delete the saved settings \\
+\texttt{-{}-version} & print the version \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Colours are switched off automatically when the output is not a terminal, or when
+the environment variable \texttt{NO\_COLOR} is set.
+
+%==========================================================================
+\section{Troubleshooting}
+
+\begin{description}
+  \item[\texttt{InvalidCmd : No particle ... in model}] The process uses a particle
+  name that does not exist in the chosen model or restriction. Check the names in the
+  model's \file{particles.py}, or use \verb|display particles| in the MadGraph shell.
+
+  \item[\texttt{Survey return zero cross section}] Usually a physics problem rather
+  than a technical one: a $2\to1$ process with fixed-energy beams, cuts that remove
+  the whole phase space, or a beam energy below threshold.
+
+  \item[Sync scan length mismatch] Two parameters were written with \verb|:| (or as
+  lists) but have a different number of points. Use \verb|;| for one of them.
+
+  \item[\texttt{'hadd' not found}] Source ROOT (\verb|source .../bin/thisroot.sh|)
+  before starting the script, or merge the files later with \texttt{hadd} yourself.
+
+  \item[Delphes or Pythia8 warnings before a simulation] Install them from the
+  MadGraph shell: \verb|install pythia8|, \verb|install Delphes|.
+
+  \item[No plot window appears] There is no display (see the previous section). Use
+  the save options.
+
+  \item[A parameter cannot be set] It is probably internal, or it was removed by
+  the restriction card. Choose the \texttt{full} restriction.
+
+  \item[Cross sections are slow to compute] Set \texttt{use\_syst} to
+  \texttt{False}, lower the number of events (a few thousand are enough for a cross
+  section) and give the number of CPU cores in the settings.
+\end{description}
+
+\end{document}

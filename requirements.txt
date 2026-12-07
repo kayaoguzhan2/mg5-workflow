@@ -1,0 +1,6 @@
+# Python packages used for fitting and plotting.
+# MadGraph5_aMC@NLO itself (and Pythia8/Delphes/ROOT for Simulation mode)
+# must be installed separately, see README.md.
+numpy>=1.20
+scipy>=1.7
+matplotlib>=3.5

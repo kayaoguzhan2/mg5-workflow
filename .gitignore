@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+
+# run output
+MG_RUNS/
+.mg5wf_staging_*/
+
+# LaTeX build files
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
