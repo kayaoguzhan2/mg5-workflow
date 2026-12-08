@@ -112,4 +112,4 @@ projects with their own licenses and are not included here.
 
 ## Author
 
-Oguzhan Kaya, Bolu Abant Izzet Baysal University
+Oguzhan Kaya
